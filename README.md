@@ -124,6 +124,27 @@ recorder.start
 If Core Audio cannot apply the UID, `InputDeviceSelectionError` includes the
 requested UID and the returned OSStatus.
 
+### Choose microphone buffer size on Darwin
+
+`mic_buffer_bytes` selects a recorder's microphone callback buffer size on macOS
+and iOS. The default remains three 4096-byte buffers. Supported custom sizes are
+1024 through 4096 bytes, aligned to the two-byte mono PCM frame.
+
+```crystal
+recorder = CrystalAudio::Recorder.new(
+  output_path: "/tmp/dictation.wav",
+  mic_buffer_bytes: 1024_u32
+)
+```
+
+The queue retains at least its default 12,288 bytes of capture headroom: 1024-byte
+buffers use twelve buffers, and 2560-byte buffers round up to five. At 44.1 kHz
+mono 16-bit, one buffer holds about 11.6 ms or 46.4 ms of audio at 1024 or 4096
+bytes respectively. Smaller buffers increase callback frequency; actual startup
+latency, CPU use, and recording continuity require measurement on the selected
+device. Async start, pause, and final recording drain use their existing paths.
+Android retains its default recorder buffer configuration.
+
 ### Examples
 
 ```bash

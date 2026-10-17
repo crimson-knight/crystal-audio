@@ -43,8 +43,12 @@ end
         mic_output_path : String? = nil,
         mic_tap : Proc(Slice(UInt8), UInt32, UInt32, Float64, Nil)? = nil,
         input_device_uid : String? = nil,
+        mic_buffer_bytes : UInt32 = 0x1000_u32,
       )
         raise ArgumentError.new("input_device_uid is supported only on macOS") if input_device_uid
+        unless mic_buffer_bytes == 0x1000_u32
+          raise ArgumentError.new("Custom microphone buffer sizes are supported on Darwin")
+        end
 
         @source = source
         @output_path = output_path
@@ -235,6 +239,7 @@ end
       # The handle of an AudioQueueStart running on a dispatch queue; null
       # when no start is pending.
       @pending_mic_start : Void*
+      @mic_buffer_bytes : UInt32
 
       def initialize(
         source : RecordingSource = RecordingSource::Microphone,
@@ -242,7 +247,12 @@ end
         mic_output_path : String? = nil,
         @mic_tap : Proc(Slice(UInt8), UInt32, UInt32, Float64, Nil)? = nil,
         @input_device_uid : String? = nil,
+        @mic_buffer_bytes : UInt32 = BUFFER_SIZE,
       )
+        frame_bytes = CHANNELS * (BITS_PER_SAMPLE // 8)
+        unless 1024_u32 <= @mic_buffer_bytes <= BUFFER_SIZE && @mic_buffer_bytes % frame_bytes == 0
+          raise ArgumentError.new("mic_buffer_bytes must be frame-aligned and between 1024 and #{BUFFER_SIZE} bytes")
+        end
         @source = source
         @output_path = output_path
         @mic_output_path = mic_output_path
@@ -513,9 +523,14 @@ end
           end
         end
 
-        NUM_BUFFERS.times do
+        # Smaller buffers deliver the first captured samples sooner. Retain
+        # at least the default queued byte capacity so a temporary consumer
+        # pause has the same capture headroom, including non-divisor sizes.
+        total_buffer_bytes = BUFFER_SIZE * NUM_BUFFERS.to_u32
+        buffer_count = ((total_buffer_bytes + @mic_buffer_bytes - 1_u32) // @mic_buffer_bytes).to_i
+        buffer_count.times do
           buf = Pointer(Void).null
-          status = LibAudioToolbox.AudioQueueAllocateBuffer(@queue, BUFFER_SIZE, pointerof(buf))
+          status = LibAudioToolbox.AudioQueueAllocateBuffer(@queue, @mic_buffer_bytes, pointerof(buf))
           unless status == 0
             dispose_unstarted_mic_queue
             raise "AudioQueueAllocateBuffer failed: #{status}"

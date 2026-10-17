@@ -1,17 +1,27 @@
 #include <AudioToolbox/AudioToolbox.h>
 static int failure_step, queue_disposals, file_disposals, synchronous_starts;
+static int file_creations, buffer_allocations;
+static unsigned int allocated_bytes, smallest_buffer, largest_buffer;
 static int queue_token, file_token, buffer_token;
 void setup_fixture_reset(int step) {
   failure_step = step; queue_disposals = 0; file_disposals = 0; synchronous_starts = 0;
+  file_creations = 0; buffer_allocations = 0; allocated_bytes = 0;
+  smallest_buffer = 0; largest_buffer = 0;
 }
 int setup_fixture_queue_disposals(void) { return queue_disposals; }
 int setup_fixture_file_disposals(void) { return file_disposals; }
 int setup_fixture_synchronous_starts(void) { return synchronous_starts; }
+int setup_fixture_file_creations(void) { return file_creations; }
+int setup_fixture_buffer_allocations(void) { return buffer_allocations; }
+unsigned int setup_fixture_allocated_bytes(void) { return allocated_bytes; }
+unsigned int setup_fixture_smallest_buffer(void) { return smallest_buffer; }
+unsigned int setup_fixture_largest_buffer(void) { return largest_buffer; }
 OSStatus ExtAudioFileCreateWithURL(CFURLRef url, AudioFileTypeID type,
                                  const AudioStreamBasicDescription *format,
                                  const AudioChannelLayout *layout, UInt32 flags,
                                  ExtAudioFileRef *file) {
   (void)url; (void)type; (void)format; (void)layout; (void)flags;
+  ++file_creations;
   *file = (ExtAudioFileRef)&file_token; return failure_step == 0 ? -50 : 0;
 }
 OSStatus ExtAudioFileSetProperty(ExtAudioFileRef file, ExtAudioFilePropertyID property,
@@ -26,7 +36,12 @@ OSStatus AudioQueueNewInput(const AudioStreamBasicDescription *format, AudioQueu
   *queue = (AudioQueueRef)&queue_token; return failure_step == 2 ? -50 : 0;
 }
 OSStatus AudioQueueAllocateBuffer(AudioQueueRef queue, UInt32 size, AudioQueueBufferRef *buffer) {
-  (void)queue; (void)size; *buffer = (AudioQueueBufferRef)&buffer_token; return failure_step == 3 ? -50 : 0;
+  (void)queue;
+  ++buffer_allocations;
+  allocated_bytes += size;
+  if (smallest_buffer == 0 || size < smallest_buffer) smallest_buffer = size;
+  if (size > largest_buffer) largest_buffer = size;
+  *buffer = (AudioQueueBufferRef)&buffer_token; return failure_step == 3 ? -50 : 0;
 }
 OSStatus AudioQueueEnqueueBuffer(AudioQueueRef queue, AudioQueueBufferRef buffer, UInt32 packets,
                                const AudioStreamPacketDescription *descriptions) {
