@@ -19,6 +19,8 @@ SDK        := $(shell xcrun --show-sdk-path)
 ARCH       := $(shell uname -m)
 CFLAGS     := -arch $(ARCH) -isysroot $(SDK) -mmacosx-version-min=13.0 -O2 -fPIC
 OBJCFLAGS  := $(CFLAGS) -fobjc-arc
+# The compiler `make spec` runs; CI passes CRYSTAL=crystal-alpha.
+CRYSTAL    ?= crystal
 
 # Extension object files
 EXT_BLOCK_BRIDGE     := ext/block_bridge.o
@@ -88,8 +90,16 @@ sample: ext
 # -framework MediaPlayer so MPMediaItemArtwork / MPNowPlayingInfoCenter classes
 # load (NowPlayingInfo artwork specs); the class symbols are resolved at runtime
 # via objc_getClass, so the framework must be linked even with no direct symbol.
+#
+# -Dwithout_mt keeps the main fiber on the main thread. The completion specs
+# wait for callbacks that the C bridge posts to the main dispatch queue, which
+# only the main thread drains. With the default multithreaded runtime, the
+# runtime's monitor hands the main thread's scheduler to a pool thread while
+# a fiber is in a syscall (crimson-knight/crystal#118); the spec then pumps
+# a pool thread's run loop and the callback never arrives, about 1 run in 10
+# (issue #6).
 spec: ext
-	crystal spec --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
+	$(CRYSTAL) spec -Dwithout_mt --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
 
 ## Build and run playback test (multi-track player verification)
 playback-test: ext
@@ -101,8 +111,10 @@ playback-test: ext
 	samples/playback_test/playback_test
 
 ## Build and run completion-callback test (realtime, DataPlayedBack)
+## -Dwithout_mt keeps the main fiber, which pumps the run loop, on the main
+## thread (see the spec target and issue #6).
 completion-test: ext
-	crystal build samples/completion_test/main.cr \
+	$(CRYSTAL) build -Dwithout_mt samples/completion_test/main.cr \
 	  -o samples/completion_test/completion_test \
 	  --link-flags="$(LINK_FLAGS)"
 	@echo "  Built samples/completion_test/completion_test"

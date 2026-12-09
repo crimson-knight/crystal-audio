@@ -1,0 +1,81 @@
+name: Specs
+
+# Builds the C and Objective-C extensions and runs every spec on GitHub's
+# macOS runner. The compiler comes from the agent-crystal tap checked out at a
+# fixed commit, whose formula verifies the crystal-alpha bottle by sha256.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: specs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HOMEBREW_NO_ANALYTICS: "1"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  AGENT_CRYSTAL_TAP_COMMIT: 0f9253ae5b38c046ae06eebb09461812cb59d69a
+  AGENT_CRYSTAL_VERSION: 1.22.3-incremental-10
+  # The one dependency the install downloads (the runner image has the rest):
+  # llvm@21 from homebrew-core, checked before installing.
+  LLVM_FORMULA: llvm@21
+  LLVM_VERSION: 21.1.8
+  LLVM_REVISION: "1"
+  LLVM_BOTTLE_SHA256: aef68da81e94be677a2260d4901f156b54e70fbde69a92c0b47d28573eca0f8e
+
+jobs:
+  specs:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install crystal-alpha from the pinned tap commit
+        shell: bash
+        run: |
+          brew tap crimson-knight/agent-crystal
+          tap_dir="$(brew --repo crimson-knight/agent-crystal)"
+          git -C "$tap_dir" fetch --quiet origin "$AGENT_CRYSTAL_TAP_COMMIT"
+          git -C "$tap_dir" checkout --quiet "$AGENT_CRYSTAL_TAP_COMMIT"
+          test "$(git -C "$tap_dir" rev-parse HEAD)" = "$AGENT_CRYSTAL_TAP_COMMIT"
+          # Fail before installing unless the install plans exactly
+          # agent-crystal and the pinned llvm@21, and upgrades nothing.
+          # Homebrew reads a tap's formulas only once the tap is trusted, and the
+          # tap is at the commit checked above.
+          brew trust --formula crimson-knight/agent-crystal/agent-crystal
+          plan="$(brew install --dry-run crimson-knight/agent-crystal/agent-crystal 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')"
+          echo "$plan"
+          if grep -qi 'upgrade' <<<"$plan"; then
+            echo "The install would upgrade a formula."
+            exit 1
+          fi
+          planned="$(grep -vE '^(==>|Warning|Error)' <<<"$plan" | grep -E '^[^ ]+ [^ ]+$' | sort)"
+          expected="$(printf '%s\n' "crimson-knight/agent-crystal/agent-crystal $AGENT_CRYSTAL_VERSION" \
+            "$LLVM_FORMULA ${LLVM_VERSION}_$LLVM_REVISION" | sort)"
+          echo "Planned: $(tr '\n' ',' <<<"$planned")"
+          test "$planned" = "$expected"
+          brew info --json=v2 "$LLVM_FORMULA" > "$RUNNER_TEMP/llvm.json"
+          llvm="$(/usr/bin/ruby -rjson -e '
+            f = JSON.parse(File.read(ARGV[0]))["formulae"][0]
+            puts [f["versions"]["stable"], f["revision"], f["bottle"]["stable"]["files"]["arm64_tahoe"]["sha256"]].join(" ")
+          ' "$RUNNER_TEMP/llvm.json")"
+          echo "$LLVM_FORMULA from homebrew-core: $llvm"
+          test "$llvm" = "$LLVM_VERSION $LLVM_REVISION $LLVM_BOTTLE_SHA256"
+          brew install crimson-knight/agent-crystal/agent-crystal
+          test "$(brew list --versions "$LLVM_FORMULA")" = "$LLVM_FORMULA ${LLVM_VERSION}_$LLVM_REVISION"
+          installed="$(brew list --versions agent-crystal)"
+          echo "$installed"
+          test "$installed" = "agent-crystal $AGENT_CRYSTAL_VERSION"
+          # Record every dependency version this run used.
+          brew deps --installed agent-crystal | xargs brew list --versions
+          crystal-alpha --version
+      - name: Build the extensions
+        run: make ext
+      - name: Run the specs
+        run: make spec CRYSTAL=crystal-alpha

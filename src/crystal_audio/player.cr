@@ -147,7 +147,15 @@ module CrystalAudio
     #
     # Does NOT fire for looping tracks, nor on explicit stop / pause /
     # remove_track. The native handler runs on an arbitrary audio thread; the
-    # C bridge hops to the main queue before this Crystal proc is invoked.
+    # C bridge hops to the main dispatch queue before this Crystal proc is
+    # invoked, so the main thread must be draining that queue (an
+    # NSApplication run loop, `dispatch_main`, or `CFRunLoopRun` on the main
+    # thread). A command-line program that pumps the run loop from Crystal
+    # must do so on the main thread: with the default multithreaded runtime
+    # the main fiber can move to another thread during a blocking call
+    # (crimson-knight/crystal#118), and the callback then never arrives. Until
+    # that is fixed, build such a program with `-Dwithout_mt`, or check
+    # `pthread_main_np` before pumping (issue #6).
     def on_track_finished(&block : Int32 -> Nil)
       @on_track_finished = block
     end
@@ -363,6 +371,16 @@ module CrystalAudio
     # callback is rooted in @completion_boxes so the GC keeps it alive for as
     # long as the native node may invoke it.
     private def schedule_with_completion(track : Track, index : Int32)
+      block = completion_block(index)
+      track.node.schedule_file_with_completion(track.file.ptr, block, @completion_callback_type)
+      LibBlockBridge.crystal_block_release(block)
+    end
+
+    # The native completion block for the track at `index`: when the player
+    # node invokes it, the C bridge hops to the main queue and calls
+    # `handle_track_finished(index)`. The caller releases it with
+    # `LibBlockBridge.crystal_block_release` once the node holds its own copy.
+    private def completion_block(index : Int32) : Void*
       # Capture self + index in a non-escaping Crystal proc, then box it as the
       # opaque ctx the C trampoline forwards back. (callback_type unused here —
       # we only register the DataPlayedBack type, so any fire is end-of-file.)
@@ -377,9 +395,7 @@ module CrystalAudio
         cb.call(callback_type)
       end
 
-      block = LibBlockBridge.crystal_player_completion_block_create(trampoline, box)
-      track.node.schedule_file_with_completion(track.file.ptr, block, @completion_callback_type)
-      LibBlockBridge.crystal_block_release(block)
+      LibBlockBridge.crystal_player_completion_block_create(trampoline, box)
     end
 
     # Called (on the main queue, via the C bridge's dispatch_async) when a track

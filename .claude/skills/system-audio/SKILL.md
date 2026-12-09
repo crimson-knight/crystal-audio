@@ -22,7 +22,7 @@ crystal-audio captures system audio — everything playing through the computer'
 ## Quick Start
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 rec = CrystalAudio::Recorder.new(
   source: CrystalAudio::RecordingSource::System,
@@ -57,7 +57,7 @@ For real-time audio processing (visualization, streaming, analysis), use the
 `SystemAudioCapture` class directly:
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 tap = CrystalAudio::SystemAudioCapture.new
 
