@@ -47,9 +47,12 @@ jobs:
           # Fail before installing unless the install would download exactly
           # agent-crystal and the pinned llvm@21: same version, revision and
           # arm64_tahoe bottle sha256.
-          missing="$(comm -23 \
-            <(brew deps --formula crimson-knight/agent-crystal/agent-crystal | sort) \
-            <(brew list --formula -1 | sort) | tr '\n' ' ')"
+          # Homebrew reads a tap's formulas only once the tap is trusted, and the
+          # tap is at the commit checked above.
+          brew trust --formula crimson-knight/agent-crystal/agent-crystal
+          needed="$(brew deps --formula crimson-knight/agent-crystal/agent-crystal)"
+          present="$(brew list --formula -1)"
+          missing="$(comm -23 <(sort <<<"$needed") <(sort <<<"$present") | tr '\n' ' ')"
           echo "Dependencies to download: ${missing:-none}"
           test "$missing" = "$LLVM_FORMULA "
           brew info --json=v2 "$LLVM_FORMULA" > "$RUNNER_TEMP/llvm.json"
