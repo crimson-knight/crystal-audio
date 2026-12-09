@@ -44,17 +44,22 @@ jobs:
           git -C "$tap_dir" fetch --quiet origin "$AGENT_CRYSTAL_TAP_COMMIT"
           git -C "$tap_dir" checkout --quiet "$AGENT_CRYSTAL_TAP_COMMIT"
           test "$(git -C "$tap_dir" rev-parse HEAD)" = "$AGENT_CRYSTAL_TAP_COMMIT"
-          # Fail before installing unless the install would download exactly
-          # agent-crystal and the pinned llvm@21: same version, revision and
-          # arm64_tahoe bottle sha256.
+          # Fail before installing unless the install plans exactly
+          # agent-crystal and the pinned llvm@21, and upgrades nothing.
           # Homebrew reads a tap's formulas only once the tap is trusted, and the
           # tap is at the commit checked above.
           brew trust --formula crimson-knight/agent-crystal/agent-crystal
-          needed="$(brew deps --formula crimson-knight/agent-crystal/agent-crystal)"
-          present="$(brew list --formula -1)"
-          missing="$(comm -23 <(sort <<<"$needed") <(sort <<<"$present") | tr '\n' ' ')"
-          echo "Dependencies to download: ${missing:-none}"
-          test "$missing" = "$LLVM_FORMULA "
+          plan="$(brew install --dry-run crimson-knight/agent-crystal/agent-crystal 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')"
+          echo "$plan"
+          if grep -qi 'upgrade' <<<"$plan"; then
+            echo "The install would upgrade a formula."
+            exit 1
+          fi
+          planned="$(grep -vE '^(==>|Warning|Error)' <<<"$plan" | grep -E '^[^ ]+ [^ ]+$' | sort)"
+          expected="$(printf '%s\n' "crimson-knight/agent-crystal/agent-crystal $AGENT_CRYSTAL_VERSION" \
+            "$LLVM_FORMULA ${LLVM_VERSION}_$LLVM_REVISION" | sort)"
+          echo "Planned: $(tr '\n' ',' <<<"$planned")"
+          test "$planned" = "$expected"
           brew info --json=v2 "$LLVM_FORMULA" > "$RUNNER_TEMP/llvm.json"
           llvm="$(/usr/bin/ruby -rjson -e '
             f = JSON.parse(File.read(ARGV[0]))["formulae"][0]

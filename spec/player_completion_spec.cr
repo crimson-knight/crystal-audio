@@ -10,7 +10,10 @@
   # queue before invoking the Crystal proc. Under offline manual rendering the
   # engine renders synchronously on the calling thread, but the dispatched block
   # still needs the main run loop to be serviced — so after rendering we pump the
-  # run loop briefly to let the queued completion fire, then assert.
+  # run loop briefly to let the queued completion fire, then assert. That run
+  # loop must be the main thread's: the Makefile builds the specs with
+  # -Dwithout_mt so the main fiber stays there (issue #6), and pump_until
+  # raises when it is not.
   #
   # COMPLETION-TYPE / OFFLINE CAVEAT (verified empirically, 2026-06-09):
   # AVAudioPlayerNode's DataPlayedBack callback (the production default — fires
@@ -47,10 +50,18 @@
     end
   end
 
+  lib LibPthreadMainThread
+    # Returns 1 on the process's main thread, 0 elsewhere (libSystem).
+    fun pthread_main_np : LibC::Int
+  end
+
   # Run the main CFRunLoop for up to `timeout` seconds, returning early once
   # `cond` becomes true. The completion handler is dispatched onto the main queue,
   # which is serviced by the main run loop.
   private def pump_until(timeout : Float64, &cond : -> Bool) : Bool
+    unless LibPthreadMainThread.pthread_main_np == 1
+      raise "pump_until runs off the main thread, so the main queue is never drained; build the specs with -Dwithout_mt (issue #6)"
+    end
     deadline = Time.instant + timeout.seconds
     until cond.call
       return false if Time.instant >= deadline
@@ -61,12 +72,24 @@
     true
   end
 
-  # Lets the bridge example below build the same completion block that
-  # `Player#schedule_with_completion` hands to the player node.
-  class CrystalAudio::Player
-    def completion_block_for_spec(index : Int32) : Void*
-      completion_block(index)
+  # A stand-in for the player node's scheduling call. While `stand_in?` is
+  # true it records the completion block and callback type that
+  # `Player#play` hands over, instead of passing them to AVFoundation, so an
+  # example can invoke the block the way AVAudioPlayerNode would.
+  class CrystalAudio::AudioPlayerNode
+    class_property? stand_in = false
+    class_getter list_of_scheduled_completions = [] of {Void*, UInt64}
+
+    def schedule_file_with_completion(file : LibObjC::Id, block : LibObjC::Id, callback_type : UInt64 = CrystalAudio::ObjC::PLAYER_COMPLETION_DATA_PLAYED_BACK)
+      return previous_def unless self.class.stand_in?
+
+      # Keep the block alive after Player releases its own reference.
+      self.class.list_of_scheduled_completions << {LibSystemBlocks._Block_copy(block), callback_type}
     end
+  end
+
+  lib LibSystemBlocks
+    fun _Block_copy(block : Void*) : Void*
   end
 
   # The head of an Apple block literal: the player node calls `invoke` with
@@ -81,29 +104,49 @@
   end
 
   describe CrystalAudio::Player do
-    describe "#on_track_finished (completion bridge)" do
-      it "calls back with the track's index when the node invokes the completion block" do
+    describe "#on_track_finished (through play and the completion bridge)" do
+      it "reports the track's index when the node invokes the completion play scheduled" do
+        wav = File.tempname("crystal_audio_completion_bridge", ".wav")
+        write_sine_wav(wav, 0.1)
+        file = CrystalAudio::AVAudioFile.new(wav)
+
         finished = [] of Int32
         player = CrystalAudio::Player.new
+        player.completion_callback_type = CrystalAudio::ObjC::PLAYER_COMPLETION_DATA_RENDERED
+        player.add_track(wav, 1.0_f32, loop: false)
         player.on_track_finished { |idx| finished << idx }
+        # Offline rendering keeps the engine off the output device.
+        player.enable_offline_rendering(file.processing_format, file.length.to_u32).should be_true
 
-        # The block Player schedules for track 0, invoked the way
-        # AVAudioPlayerNode invokes it: through the block's own invoke pointer.
-        block = player.completion_block_for_spec(0)
+        CrystalAudio::AudioPlayerNode.list_of_scheduled_completions.clear
+        CrystalAudio::AudioPlayerNode.stand_in = true
+        begin
+          player.play
+        ensure
+          CrystalAudio::AudioPlayerNode.stand_in = false
+        end
+
+        scheduled = CrystalAudio::AudioPlayerNode.list_of_scheduled_completions
+        scheduled.size.should eq(1)
+        block, callback_type = scheduled.first
+        callback_type.should eq(CrystalAudio::ObjC::PLAYER_COMPLETION_DATA_RENDERED)
+
+        # Invoke the recorded block the way AVAudioPlayerNode does: through the
+        # block's own invoke pointer, with the type it was scheduled for.
         invoke = Proc(Void*, UInt64, Nil).new(block.as(LibBlockLiteral::Head*).value.invoke, Pointer(Void).null)
-        invoke.call(block, CrystalAudio::ObjC::PLAYER_COMPLETION_DATA_RENDERED)
+        invoke.call(block, callback_type)
         LibBlockBridge.crystal_block_release(block)
 
         # The bridge dispatches to the main queue; pump until it lands.
         pump_until(2.0) { !finished.empty? }
 
         finished.should eq([0])
+        player.stop
       end
     end
 
     describe "#on_track_finished (offline-render verification)" do
       it "fires with the finished track index when a one-shot plays to its end" do
-        pending! "AVAudioEngine loses this completion in about 1 run in 10 (issue #6); the completion bridge example covers the callback"
         wav = File.tempname("crystal_audio_completion_oneshot", ".wav")
         write_sine_wav(wav, 0.1)
         file = CrystalAudio::AVAudioFile.new(wav)

@@ -90,8 +90,16 @@ sample: ext
 # -framework MediaPlayer so MPMediaItemArtwork / MPNowPlayingInfoCenter classes
 # load (NowPlayingInfo artwork specs); the class symbols are resolved at runtime
 # via objc_getClass, so the framework must be linked even with no direct symbol.
+#
+# -Dwithout_mt keeps the main fiber on the main thread. The completion specs
+# wait for callbacks that the C bridge posts to the main dispatch queue, which
+# only the main thread drains. With the default multithreaded runtime, the
+# runtime's monitor hands the main thread's scheduler to a pool thread while
+# a fiber is in a syscall (crimson-knight/crystal#118); the spec then pumps
+# a pool thread's run loop and the callback never arrives, about 1 run in 10
+# (issue #6).
 spec: ext
-	$(CRYSTAL) spec --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
+	$(CRYSTAL) spec -Dwithout_mt --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
 
 ## Build and run playback test (multi-track player verification)
 playback-test: ext
