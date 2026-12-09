@@ -23,7 +23,7 @@ end
 
 describe "NowPlayingInfo artwork (ca_make_artwork)" do
   it "builds an MPMediaItemArtwork from a valid image file" do
-    png = "/tmp/crystal_audio_artwork_spec.png"
+    png = File.tempname("crystal_audio_artwork", ".png")
     write_test_png(png)
     File.exists?(png).should be_true
 
@@ -37,7 +37,7 @@ describe "NowPlayingInfo artwork (ca_make_artwork)" do
   end
 
   it "returns NULL for a missing image file (caller then omits artwork)" do
-    missing = "/tmp/crystal_audio_artwork_missing_#{Random.rand(1_000_000)}.png"
+    missing = File.tempname("crystal_audio_artwork_missing", ".png")
     File.exists?(missing).should be_false
     art = LibBlockBridge.ca_make_artwork(missing.to_unsafe)
     art.null?.should be_true
@@ -56,7 +56,7 @@ describe "NowPlayingInfo artwork (ca_make_artwork)" do
     )
     pending! "MPNowPlayingInfoCenter unavailable in headless spec" if center.null?
 
-    png = "/tmp/crystal_audio_artwork_spec_full.png"
+    png = File.tempname("crystal_audio_artwork_full", ".png")
     write_test_png(png)
     info = CrystalAudio::NowPlayingInfo.new
     info.update(title: "T", artist: "CA", duration: 10.0, rate: 1.0, artwork_path: png)

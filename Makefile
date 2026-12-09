@@ -19,6 +19,8 @@ SDK        := $(shell xcrun --show-sdk-path)
 ARCH       := $(shell uname -m)
 CFLAGS     := -arch $(ARCH) -isysroot $(SDK) -mmacosx-version-min=13.0 -O2 -fPIC
 OBJCFLAGS  := $(CFLAGS) -fobjc-arc
+# The compiler `make spec` runs; CI passes CRYSTAL=crystal-alpha.
+CRYSTAL    ?= crystal
 
 # Extension object files
 EXT_BLOCK_BRIDGE     := ext/block_bridge.o
@@ -89,7 +91,7 @@ sample: ext
 # load (NowPlayingInfo artwork specs); the class symbols are resolved at runtime
 # via objc_getClass, so the framework must be linked even with no direct symbol.
 spec: ext
-	crystal spec --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
+	$(CRYSTAL) spec --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
 
 ## Build and run playback test (multi-track player verification)
 playback-test: ext

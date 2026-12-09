@@ -208,6 +208,7 @@ crystal build src/main.cr \
   --link-flags="$(pwd)/lib/crystal-audio/ext/block_bridge.o \
                 $(pwd)/lib/crystal-audio/ext/objc_helpers.o \
                 $(pwd)/lib/crystal-audio/ext/system_audio_tap.o \
+                $(pwd)/lib/crystal-audio/ext/audio_write_helper.o \
                 -framework AVFoundation -framework AudioToolbox \
                 -framework CoreAudio -framework CoreFoundation \
                 -framework CoreMedia -framework Foundation \
