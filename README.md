@@ -293,6 +293,21 @@ rec = CrystalAudio::Recorder.new(
 )
 ```
 
+### Track completion callbacks
+
+`Player#on_track_finished` reports the index of a one-shot track that played to its end:
+
+```crystal
+player = CrystalAudio::Player.new
+player.add_track("/tmp/chime.wav", 1.0_f32, loop: false)
+player.on_track_finished { |index| puts "track #{index} finished" }
+player.play
+```
+
+The callback arrives on the main dispatch queue, so the main thread must be draining that queue: an `NSApplication` run loop, `dispatch_main`, or `CFRunLoopRun` on the main thread. In an app built on AppKit or UIKit this happens on its own.
+
+A command-line program that pumps the run loop from Crystal must run that pump on the main thread. With crystal-alpha's default multithreaded runtime, the main fiber can move to another thread during a blocking call ([crimson-knight/crystal#118](https://github.com/crimson-knight/crystal/issues/118)). A pump there runs that thread's run loop, and the callback never arrives. Until crystal#118 is fixed, build such a program with `-Dwithout_mt`, or check `pthread_main_np` returns 1 before each pump. Issue [#6](https://github.com/crimson-knight/crystal-audio/issues/6) tracks this.
+
 ---
 
 ## Transcription Setup

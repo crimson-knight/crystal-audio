@@ -122,26 +122,33 @@
         CrystalAudio::AudioPlayerNode.stand_in = true
         begin
           player.play
-        ensure
           CrystalAudio::AudioPlayerNode.stand_in = false
+
+          scheduled = CrystalAudio::AudioPlayerNode.list_of_scheduled_completions
+          scheduled.size.should eq(1)
+          block, callback_type = scheduled.first
+          callback_type.should eq(CrystalAudio::ObjC::PLAYER_COMPLETION_DATA_RENDERED)
+
+          # Invoke the recorded block the way AVAudioPlayerNode does: through
+          # the block's own invoke pointer, with the type it was scheduled for.
+          invoke = Proc(Void*, UInt64, Nil).new(block.as(LibBlockLiteral::Head*).value.invoke, Pointer(Void).null)
+          invoke.call(block, callback_type)
+
+          # The bridge dispatches to the main queue; pump until it lands.
+          pump_until(2.0) { !finished.empty? }
+
+          finished.should eq([0])
+        ensure
+          # Runs whether or not an assertion above failed: the node goes back
+          # to AVFoundation, the copied blocks are released, and the engine
+          # stops before the next example.
+          CrystalAudio::AudioPlayerNode.stand_in = false
+          CrystalAudio::AudioPlayerNode.list_of_scheduled_completions.each do |(block_copy, _)|
+            LibBlockBridge.crystal_block_release(block_copy)
+          end
+          CrystalAudio::AudioPlayerNode.list_of_scheduled_completions.clear
+          player.stop
         end
-
-        scheduled = CrystalAudio::AudioPlayerNode.list_of_scheduled_completions
-        scheduled.size.should eq(1)
-        block, callback_type = scheduled.first
-        callback_type.should eq(CrystalAudio::ObjC::PLAYER_COMPLETION_DATA_RENDERED)
-
-        # Invoke the recorded block the way AVAudioPlayerNode does: through the
-        # block's own invoke pointer, with the type it was scheduled for.
-        invoke = Proc(Void*, UInt64, Nil).new(block.as(LibBlockLiteral::Head*).value.invoke, Pointer(Void).null)
-        invoke.call(block, callback_type)
-        LibBlockBridge.crystal_block_release(block)
-
-        # The bridge dispatches to the main queue; pump until it lands.
-        pump_until(2.0) { !finished.empty? }
-
-        finished.should eq([0])
-        player.stop
       end
     end
 

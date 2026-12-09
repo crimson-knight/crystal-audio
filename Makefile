@@ -111,8 +111,10 @@ playback-test: ext
 	samples/playback_test/playback_test
 
 ## Build and run completion-callback test (realtime, DataPlayedBack)
+## -Dwithout_mt keeps the main fiber, which pumps the run loop, on the main
+## thread (see the spec target and issue #6).
 completion-test: ext
-	crystal build samples/completion_test/main.cr \
+	$(CRYSTAL) build -Dwithout_mt samples/completion_test/main.cr \
 	  -o samples/completion_test/completion_test \
 	  --link-flags="$(LINK_FLAGS)"
 	@echo "  Built samples/completion_test/completion_test"

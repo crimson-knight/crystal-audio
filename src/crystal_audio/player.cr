@@ -147,7 +147,15 @@ module CrystalAudio
     #
     # Does NOT fire for looping tracks, nor on explicit stop / pause /
     # remove_track. The native handler runs on an arbitrary audio thread; the
-    # C bridge hops to the main queue before this Crystal proc is invoked.
+    # C bridge hops to the main dispatch queue before this Crystal proc is
+    # invoked, so the main thread must be draining that queue (an
+    # NSApplication run loop, `dispatch_main`, or `CFRunLoopRun` on the main
+    # thread). A command-line program that pumps the run loop from Crystal
+    # must do so on the main thread: with the default multithreaded runtime
+    # the main fiber can move to another thread during a blocking call
+    # (crimson-knight/crystal#118), and the callback then never arrives. Until
+    # that is fixed, build such a program with `-Dwithout_mt`, or check
+    # `pthread_main_np` before pumping (issue #6).
     def on_track_finished(&block : Int32 -> Nil)
       @on_track_finished = block
     end
