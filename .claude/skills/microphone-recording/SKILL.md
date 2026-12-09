@@ -13,7 +13,7 @@ version: "0.1.0"
 ## Recorder API
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 rec = CrystalAudio::Recorder.new(
   source: CrystalAudio::RecordingSource::Microphone,

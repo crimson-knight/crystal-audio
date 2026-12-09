@@ -17,7 +17,7 @@ Add to your `shard.yml`:
 
 ```yaml
 dependencies:
-  crystal_audio:
+  crystal-audio:
     github: crimson-knight/crystal-audio
 ```
 
@@ -49,7 +49,7 @@ See the `/ios-integration` skill for the full iOS guide.
 crystal-audio requires C/ObjC extension objects for ObjC runtime bridging, block construction, and system audio capture. Build them before compiling your project:
 
 ```bash
-cd lib/crystal_audio && make ext
+cd lib/crystal-audio && make ext
 ```
 
 This produces:
@@ -63,10 +63,10 @@ Your Crystal build command needs these frameworks linked:
 
 ```bash
 crystal build your_app.cr --link-flags=" \
-  lib/crystal_audio/ext/block_bridge.o \
-  lib/crystal_audio/ext/objc_helpers.o \
-  lib/crystal_audio/ext/system_audio_tap.o \
-  lib/crystal_audio/ext/audio_write_helper.o \
+  lib/crystal-audio/ext/block_bridge.o \
+  lib/crystal-audio/ext/objc_helpers.o \
+  lib/crystal-audio/ext/system_audio_tap.o \
+  lib/crystal-audio/ext/audio_write_helper.o \
   -framework AVFoundation -framework AudioToolbox \
   -framework CoreAudio -framework CoreFoundation \
   -framework CoreMedia -framework Foundation \
@@ -76,7 +76,7 @@ crystal build your_app.cr --link-flags=" \
 ## Quick Start: Record Microphone
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 rec = CrystalAudio::Recorder.new(
   source: CrystalAudio::RecordingSource::Microphone,
@@ -93,7 +93,7 @@ puts "Saved to /tmp/recording.wav"
 ## Quick Start: Record System Audio
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 rec = CrystalAudio::Recorder.new(
   source: CrystalAudio::RecordingSource::System,
@@ -112,7 +112,7 @@ System audio capture requires:
 ## Quick Start: Record Both Streams
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 rec = CrystalAudio::Recorder.new(
   source: CrystalAudio::RecordingSource::Both,

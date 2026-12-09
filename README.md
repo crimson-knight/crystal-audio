@@ -217,7 +217,7 @@ crystal build src/main.cr \
 ### Record from microphone
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 rec = CrystalAudio::Recorder.new(
   source: CrystalAudio::RecordingSource::Microphone,
@@ -236,7 +236,7 @@ rec.stop
 ### Record system audio only
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 rec = CrystalAudio::Recorder.new(
   source: CrystalAudio::RecordingSource::System,
@@ -255,7 +255,7 @@ This captures everything your Mac is playing — Zoom calls, browser audio, musi
 This is the most useful mode for meeting workflows. The system audio (what everyone else is saying) and your microphone (your voice, notes, reactions) are captured into two separate files so you can process or transcribe them independently.
 
 ```crystal
-require "crystal_audio"
+require "crystal-audio"
 
 rec = CrystalAudio::Recorder.new(
   source: CrystalAudio::RecordingSource::Both,
