@@ -31,7 +31,7 @@ EXT_APPKIT_HELPERS   := ext/appkit_helpers.o
 EXT_AUDIO_WRITE      := ext/audio_write_helper.o
 EXT_AUDIO_QUEUE_START := ext/audio_queue_start.o
 
-.PHONY: all ext sample spec clean macos-app ios-ext ios-lib ios-app playback-test completion-test lockscreen-test android-lib android-app
+.PHONY: all ext sample spec spec-pending-ownership spec-setup-cleanup spec-both-start clean macos-app ios-ext ios-lib ios-app playback-test completion-test lockscreen-test android-lib android-app
 
 all: ext
 
@@ -104,7 +104,7 @@ sample: ext
 # a fiber is in a syscall (crimson-knight/crystal#118); the spec then pumps
 # a pool thread's run loop and the callback never arrives, about 1 run in 10
 # (issue #6).
-spec: ext spec-pending-ownership spec-setup-cleanup
+spec: ext spec-pending-ownership spec-setup-cleanup spec-both-start
 	$(CRYSTAL) spec -Dwithout_mt --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
 
 ## Exercise the production wrapper against a delayed native worker boundary.
@@ -117,6 +117,14 @@ spec-setup-cleanup: ext
 	$(CLANG) $(CFLAGS) -c spec/fixtures/recorder_setup_fixture.c -o spec/fixtures/recorder_setup_fixture.o
 	$(CRYSTAL) spec -Dwithout_mt spec/native/recorder_setup_spec.cr -Daudio_setup_fixture \
 	  --link-flags="$(filter-out $(CURDIR)/ext/audio_queue_start.o,$(LINK_FLAGS)) $(CURDIR)/spec/fixtures/recorder_setup_fixture.o"
+
+## Drive a microphone-plus-system start through both native fixtures: the
+## AudioQueue/ExtAudioFile calls and the pending system-audio tap.
+spec-both-start: ext
+	$(CLANG) $(CFLAGS) -c spec/fixtures/recorder_setup_fixture.c -o spec/fixtures/recorder_setup_fixture.o
+	$(CLANG) $(CFLAGS) -c spec/fixtures/system_audio_pending_fixture.c -o spec/fixtures/system_audio_pending_fixture.o
+	$(CRYSTAL) spec -Dwithout_mt spec/native/recorder_both_start_spec.cr -Daudio_both_fixture \
+	  --link-flags="$(filter-out $(CURDIR)/ext/system_audio_tap.o $(CURDIR)/ext/audio_queue_start.o,$(LINK_FLAGS)) $(CURDIR)/spec/fixtures/recorder_setup_fixture.o $(CURDIR)/spec/fixtures/system_audio_pending_fixture.o"
 
 ## Build and run playback test (multi-track player verification)
 playback-test: ext

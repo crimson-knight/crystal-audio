@@ -108,6 +108,7 @@ require "../../src/crystal_audio"
       result = capture.finish_start
       result.started?.should be_false
       result.error_message.should eq("system_audio_tap_create failed: OSStatus 0")
+      result.start_error.try(&.status).should eq(0)
       capture.active?.should be_false
       capture.stop
       LibPendingAudioFixture.pending_fixture_finishes.should eq(1)
@@ -116,9 +117,10 @@ require "../../src/crystal_audio"
     it "reports allocation failure promptly through its async entry point" do
       LibPendingAudioFixture.pending_fixture_reset(1, 0)
       capture = CrystalAudio::SystemAudioCapture.new
-      expect_raises(Exception, "system audio start could not be scheduled") do
+      error = expect_raises(CrystalAudio::StartError, "system audio start could not be scheduled") do
         capture.start_without_waiting { |_, _, _| }
       end
+      error.status.should be_nil
       capture.start_pending?.should be_false
       capture.active?.should be_false
       LibPendingAudioFixture.pending_fixture_synchronous_creates.should eq(0)

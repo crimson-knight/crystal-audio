@@ -3,11 +3,25 @@ static int failure_step, queue_disposals, file_disposals, synchronous_starts;
 static int file_creations, buffer_allocations;
 static unsigned int allocated_bytes, smallest_buffer, largest_buffer;
 static int queue_token, file_token, buffer_token;
+/* The dispatch-queue start: by default ca_audio_queue_start_async cannot be
+ * scheduled (returns NULL). setup_fixture_schedule_start makes it return a
+ * handle whose wait returns wait_status and whose is_finished reports
+ * is_finished. */
+static int is_start_schedulable, scheduled_wait_status, scheduled_is_finished;
+static int async_starts, start_waits, queue_stops, pending_token;
 void setup_fixture_reset(int step) {
   failure_step = step; queue_disposals = 0; file_disposals = 0; synchronous_starts = 0;
   file_creations = 0; buffer_allocations = 0; allocated_bytes = 0;
   smallest_buffer = 0; largest_buffer = 0;
+  is_start_schedulable = 0; scheduled_wait_status = 0; scheduled_is_finished = 1;
+  async_starts = 0; start_waits = 0; queue_stops = 0;
 }
+void setup_fixture_schedule_start(int wait_status, int is_finished) {
+  is_start_schedulable = 1; scheduled_wait_status = wait_status; scheduled_is_finished = is_finished;
+}
+int setup_fixture_async_starts(void) { return async_starts; }
+int setup_fixture_start_waits(void) { return start_waits; }
+int setup_fixture_queue_stops(void) { return queue_stops; }
 int setup_fixture_queue_disposals(void) { return queue_disposals; }
 int setup_fixture_file_disposals(void) { return file_disposals; }
 int setup_fixture_synchronous_starts(void) { return synchronous_starts; }
@@ -50,9 +64,16 @@ OSStatus AudioQueueEnqueueBuffer(AudioQueueRef queue, AudioQueueBufferRef buffer
 OSStatus AudioQueueStart(AudioQueueRef queue, const AudioTimeStamp *timestamp) {
   (void)queue; (void)timestamp; ++synchronous_starts; return 0;
 }
-OSStatus AudioQueueStop(AudioQueueRef queue, Boolean immediate) { (void)queue; (void)immediate; return 0; }
+OSStatus AudioQueueStop(AudioQueueRef queue, Boolean immediate) { (void)queue; (void)immediate; ++queue_stops; return 0; }
 OSStatus AudioQueueDispose(AudioQueueRef queue, Boolean immediate) { (void)queue; (void)immediate; ++queue_disposals; return 0; }
-void *ca_audio_queue_start_async(void *queue) { (void)queue; return 0; }
-int ca_audio_queue_start_wait(void *pending) { (void)pending; return 0; }
-int ca_audio_queue_start_is_finished(void *pending) { (void)pending; return 1; }
+void *ca_audio_queue_start_async(void *queue) {
+  (void)queue;
+  if (!is_start_schedulable) return 0;
+  ++async_starts; return &pending_token;
+}
+int ca_audio_queue_start_wait(void *pending) {
+  if (pending != &pending_token) return -1;
+  ++start_waits; return scheduled_wait_status;
+}
+int ca_audio_queue_start_is_finished(void *pending) { (void)pending; return scheduled_is_finished; }
 void ca_audio_input_warm_up_async(const unsigned char *device) { (void)device; }
