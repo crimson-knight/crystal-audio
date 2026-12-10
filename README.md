@@ -108,6 +108,49 @@ The `record` binary accepts an optional mode, an optional duration (in seconds),
 | `meeting` | System audio + microphone simultaneously — two output files |
 | `system` | System audio only (everything your Mac is playing) |
 
+### Select a microphone input device
+
+Pass the Core Audio device UID to `CrystalAudio::Recorder`. This selects the
+queue's input directly and leaves the system default input unchanged.
+
+```crystal
+recorder = CrystalAudio::Recorder.new(
+  output_path: "/tmp/blackhole.wav",
+  input_device_uid: "BlackHole2ch_UID"
+)
+recorder.start
+```
+
+If Core Audio cannot apply the UID, `InputDeviceSelectionError` includes the
+requested UID and the returned OSStatus. An empty UID, or one containing a NUL
+byte, raises `ArgumentError` when the recorder is created; there is no length
+limit. When a device does not start, `start`, `wait_until_started` and `stop`
+raise `CrystalAudio::StartError`, whose `status` is the failing call's OSStatus.
+Both errors inherit from `CrystalAudio::Error`.
+
+### Choose microphone buffer size on Darwin
+
+`mic_buffer_bytes` selects a recorder's microphone callback buffer size on macOS
+and iOS. The default remains three 4096-byte buffers. Supported custom sizes are
+1024 through 4096 bytes, aligned to the two-byte mono PCM frame.
+
+```crystal
+recorder = CrystalAudio::Recorder.new(
+  output_path: "/tmp/dictation.wav",
+  mic_buffer_bytes: 1024_u32
+)
+```
+
+The queue retains at least its default 12,288 bytes of capture headroom: 1024-byte
+buffers use twelve buffers, and 2560-byte buffers round up to five. At 44.1 kHz
+mono 16-bit, one buffer holds about 11.6 ms or 46.4 ms of audio at 1024 or 4096
+bytes respectively. Smaller buffers increase callback frequency; actual startup
+latency, CPU use, and recording continuity require measurement on the selected
+device. `start_without_waiting` and the final drain in `stop` work the same at
+every size. A size outside 1024 through 4096 bytes, or an odd size, raises
+`ArgumentError` naming the value and the rule it broke. On Android any value
+other than the default 4096 raises `ArgumentError`.
+
 ### Examples
 
 ```bash
@@ -209,6 +252,7 @@ crystal build src/main.cr \
                 $(pwd)/lib/crystal-audio/ext/objc_helpers.o \
                 $(pwd)/lib/crystal-audio/ext/system_audio_tap.o \
                 $(pwd)/lib/crystal-audio/ext/audio_write_helper.o \
+                $(pwd)/lib/crystal-audio/ext/audio_queue_start.o \
                 -framework AVFoundation -framework AudioToolbox \
                 -framework CoreAudio -framework CoreFoundation \
                 -framework CoreMedia -framework Foundation \

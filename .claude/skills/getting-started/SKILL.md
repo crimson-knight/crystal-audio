@@ -67,6 +67,7 @@ crystal build your_app.cr --link-flags=" \
   lib/crystal-audio/ext/objc_helpers.o \
   lib/crystal-audio/ext/system_audio_tap.o \
   lib/crystal-audio/ext/audio_write_helper.o \
+  lib/crystal-audio/ext/audio_queue_start.o \
   -framework AVFoundation -framework AudioToolbox \
   -framework CoreAudio -framework CoreFoundation \
   -framework CoreMedia -framework Foundation \

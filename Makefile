@@ -14,6 +14,7 @@
 #   make ios-lib      — build Crystal static library for iOS Simulator
 #   make ios-app      — build complete iOS app for Simulator (requires xcodegen)
 
+CRYSTAL    ?= crystal-alpha
 CLANG      := $(shell xcrun --find clang)
 SDK        := $(shell xcrun --show-sdk-path)
 ARCH       := $(shell uname -m)
@@ -28,13 +29,14 @@ EXT_OBJC_HELPERS     := ext/objc_helpers.o
 EXT_SYSTEM_AUDIO_TAP := ext/system_audio_tap.o
 EXT_APPKIT_HELPERS   := ext/appkit_helpers.o
 EXT_AUDIO_WRITE      := ext/audio_write_helper.o
+EXT_AUDIO_QUEUE_START := ext/audio_queue_start.o
 
-.PHONY: all ext sample spec clean macos-app ios-ext ios-lib ios-app playback-test completion-test lockscreen-test android-lib android-app
+.PHONY: all ext sample spec spec-pending-ownership spec-setup-cleanup spec-both-start clean macos-app ios-ext ios-lib ios-app playback-test completion-test lockscreen-test android-lib android-app
 
 all: ext
 
 ## Compile C/ObjC native extensions
-ext: $(EXT_BLOCK_BRIDGE) $(EXT_OBJC_HELPERS) $(EXT_SYSTEM_AUDIO_TAP) $(EXT_APPKIT_HELPERS) $(EXT_AUDIO_WRITE)
+ext: $(EXT_BLOCK_BRIDGE) $(EXT_OBJC_HELPERS) $(EXT_SYSTEM_AUDIO_TAP) $(EXT_APPKIT_HELPERS) $(EXT_AUDIO_WRITE) $(EXT_AUDIO_QUEUE_START)
 
 $(EXT_BLOCK_BRIDGE): ext/block_bridge.c
 	$(CLANG) $(CFLAGS) -c $< -o $@
@@ -56,8 +58,12 @@ $(EXT_AUDIO_WRITE): ext/audio_write_helper.c
 	$(CLANG) $(CFLAGS) -c $< -o $@
 	@echo "  Built $@"
 
+$(EXT_AUDIO_QUEUE_START): ext/audio_queue_start.c
+	$(CLANG) $(CFLAGS) -c $< -o $@
+	@echo "  Built $@"
+
 LINK_FLAGS := $(CURDIR)/ext/block_bridge.o $(CURDIR)/ext/objc_helpers.o $(CURDIR)/ext/system_audio_tap.o \
-  $(CURDIR)/ext/audio_write_helper.o \
+  $(CURDIR)/ext/audio_write_helper.o $(CURDIR)/ext/audio_queue_start.o \
   -framework AVFoundation -framework AudioToolbox \
   -framework CoreAudio -framework CoreFoundation \
   -framework CoreMedia -framework Foundation \
@@ -65,7 +71,7 @@ LINK_FLAGS := $(CURDIR)/ext/block_bridge.o $(CURDIR)/ext/objc_helpers.o $(CURDIR
 
 APPKIT_LINK_FLAGS := $(CURDIR)/ext/block_bridge.o $(CURDIR)/ext/objc_helpers.o \
   $(CURDIR)/ext/system_audio_tap.o $(CURDIR)/ext/appkit_helpers.o \
-  $(CURDIR)/ext/audio_write_helper.o \
+  $(CURDIR)/ext/audio_write_helper.o $(CURDIR)/ext/audio_queue_start.o \
   -framework AppKit -framework AVFoundation -framework AudioToolbox \
   -framework CoreAudio -framework CoreFoundation \
   -framework CoreMedia -framework Foundation \
@@ -73,7 +79,7 @@ APPKIT_LINK_FLAGS := $(CURDIR)/ext/block_bridge.o $(CURDIR)/ext/objc_helpers.o \
 
 ## Build the simple recorder sample (primary entry point)
 record: ext
-	crystal build samples/record/main.cr \
+	$(CRYSTAL) build samples/record/main.cr \
 	  -o samples/record/record \
 	  --link-flags="$(LINK_FLAGS)"
 	@echo "  Built samples/record/record"
@@ -81,7 +87,7 @@ record: ext
 
 ## Build mic_recorder sample (requires ext)
 sample: ext
-	crystal build samples/mic_recorder/main.cr \
+	$(CRYSTAL) build samples/mic_recorder/main.cr \
 	  -o samples/mic_recorder/mic_recorder \
 	  --link-flags="$(LINK_FLAGS)"
 	@echo "  Built samples/mic_recorder/mic_recorder"
@@ -98,12 +104,31 @@ sample: ext
 # a fiber is in a syscall (crimson-knight/crystal#118); the spec then pumps
 # a pool thread's run loop and the callback never arrives, about 1 run in 10
 # (issue #6).
-spec: ext
+spec: ext spec-pending-ownership spec-setup-cleanup spec-both-start
 	$(CRYSTAL) spec -Dwithout_mt --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
+
+## Exercise the production wrapper against a delayed native worker boundary.
+spec-pending-ownership: ext
+	$(CLANG) $(CFLAGS) -c spec/fixtures/system_audio_pending_fixture.c -o spec/fixtures/system_audio_pending_fixture.o
+	$(CRYSTAL) spec -Dwithout_mt spec/native/pending_system_audio_spec.cr -Daudio_pending_fixture \
+	  --link-flags="$(filter-out $(CURDIR)/ext/system_audio_tap.o,$(LINK_FLAGS)) $(CURDIR)/spec/fixtures/system_audio_pending_fixture.o"
+
+spec-setup-cleanup: ext
+	$(CLANG) $(CFLAGS) -c spec/fixtures/recorder_setup_fixture.c -o spec/fixtures/recorder_setup_fixture.o
+	$(CRYSTAL) spec -Dwithout_mt spec/native/recorder_setup_spec.cr -Daudio_setup_fixture \
+	  --link-flags="$(filter-out $(CURDIR)/ext/audio_queue_start.o,$(LINK_FLAGS)) $(CURDIR)/spec/fixtures/recorder_setup_fixture.o"
+
+## Drive a microphone-plus-system start through both native fixtures: the
+## AudioQueue/ExtAudioFile calls and the pending system-audio tap.
+spec-both-start: ext
+	$(CLANG) $(CFLAGS) -c spec/fixtures/recorder_setup_fixture.c -o spec/fixtures/recorder_setup_fixture.o
+	$(CLANG) $(CFLAGS) -c spec/fixtures/system_audio_pending_fixture.c -o spec/fixtures/system_audio_pending_fixture.o
+	$(CRYSTAL) spec -Dwithout_mt spec/native/recorder_both_start_spec.cr -Daudio_both_fixture \
+	  --link-flags="$(filter-out $(CURDIR)/ext/system_audio_tap.o $(CURDIR)/ext/audio_queue_start.o,$(LINK_FLAGS)) $(CURDIR)/spec/fixtures/recorder_setup_fixture.o $(CURDIR)/spec/fixtures/system_audio_pending_fixture.o"
 
 ## Build and run playback test (multi-track player verification)
 playback-test: ext
-	crystal build samples/playback_test/main.cr \
+	$(CRYSTAL) build samples/playback_test/main.cr \
 	  -o samples/playback_test/playback_test \
 	  --link-flags="$(LINK_FLAGS)"
 	@echo "  Built samples/playback_test/playback_test"
@@ -123,7 +148,7 @@ completion-test: ext
 
 ## Build and run lock screen controls test
 lockscreen-test: ext
-	crystal build samples/lockscreen_test/main.cr \
+	$(CRYSTAL) build samples/lockscreen_test/main.cr \
 	  -o samples/lockscreen_test/lockscreen_test \
 	  --link-flags="$(LINK_FLAGS) -framework MediaPlayer"
 	@echo "  Built samples/lockscreen_test/lockscreen_test"
@@ -132,7 +157,7 @@ lockscreen-test: ext
 
 ## Build macOS desktop app with graphical UI
 macos-app: ext
-	crystal build samples/macos_app/main.cr \
+	$(CRYSTAL) build samples/macos_app/main.cr \
 	  -o samples/macos_app/crystal_audio_demo \
 	  --link-flags="$(APPKIT_LINK_FLAGS)"
 	@echo "  Built samples/macos_app/crystal_audio_demo"
