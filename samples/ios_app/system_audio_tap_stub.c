@@ -54,8 +54,10 @@ void system_audio_tap_destroy(SystemAudioTapHandle *handle)
     (void)handle;
 }
 
-/* The non-blocking start: no pending start can be made on iOS, so callers
- * take their synchronous path, whose system_audio_tap_create fails above. */
+/* The non-blocking start: no pending start can be made on iOS, so a System or
+ * Both Recorder#start_without_waiting raises CrystalAudio::StartError
+ * ("system audio start could not be scheduled"). A Microphone source does not
+ * call this. */
 void *system_audio_tap_start_async(SystemAudioCallback callback,
                                    void               *context,
                                    void               *queue_to_start_first)

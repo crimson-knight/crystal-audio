@@ -28,7 +28,8 @@ static void ca_audio_queue_start_run(void *context) {
 
 // Begins AudioQueueStart(queue) on a user-interactive dispatch queue and
 // returns a handle for ca_audio_queue_start_wait, or NULL when the handle
-// could not be allocated (the caller then starts the queue itself).
+// could not be allocated. On NULL, Recorder#start_without_waiting disposes the
+// unstarted queue and its WAV file and raises CrystalAudio::StartError.
 void *ca_audio_queue_start_async(AudioQueueRef queue) {
     ca_audio_queue_start_t *start = calloc(1, sizeof(ca_audio_queue_start_t));
     if (!start) return NULL;

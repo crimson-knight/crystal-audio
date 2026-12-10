@@ -110,6 +110,17 @@
 
           "system_audio_tap_start failed: OSStatus #{start_status}"
         end
+
+        # The `StartError` a synchronous start raises for the same tap
+        # failure, carrying the failing call's OSStatus, or nil when
+        # `error_message` is nil.
+        def start_error : StartError?
+          message = error_message
+          return nil unless message
+
+          failed_status = create_status == 0 && tap_created? ? start_status : create_status
+          StartError.new(message, failed_status)
+        end
       end
 
       @handle : LibSystemAudioTap::Handle
@@ -117,10 +128,16 @@
       # A start running on a dispatch queue; null when none is pending.
       @pending_start : Void*
       # Serializes pending-pointer access across confirmation and stop callers.
+      # A thread mutex, not a fiber `Mutex`, because those callers include
+      # AppKit's main thread and other threads the Crystal scheduler does not
+      # own. No critical section yields to another fiber; the one blocking
+      # wait inside it is the native wait for a pending start.
       @mutex = Thread::Mutex.new
 
       # Kept as a class-level collection so GC doesn't collect live captures
       @@active = [] of SystemAudioCapture
+      # A thread mutex for the same reason as `@mutex`: captures start and
+      # stop on threads the Crystal scheduler does not own.
       @@active_mutex = Thread::Mutex.new
 
       def initialize
@@ -132,7 +149,7 @@
       # Start capturing system audio. The block receives a Slice(Float32) of
       # interleaved stereo samples at 48 kHz.
       # IMPORTANT: The block runs on a real-time thread. No Crystal allocations.
-      def start(&callback : Slice(Float32), UInt32, UInt32 -> Nil)
+      def start(&callback : Slice(Float32), UInt32, UInt32 -> Nil) : Nil
         @mutex.synchronize do
           raise "Already started" unless idle?
 
@@ -141,14 +158,14 @@
           handle = LibSystemAudioTap.system_audio_tap_create(c_callback, boxed, pointerof(err))
           if handle.null?
             release_callback
-            raise "system_audio_tap_create failed: OSStatus #{err}"
+            raise StartError.new("system_audio_tap_create failed: OSStatus #{err}", err)
           end
 
           status = LibSystemAudioTap.system_audio_tap_start(handle)
           unless status == 0
             LibSystemAudioTap.system_audio_tap_destroy(handle)
             release_callback
-            raise "system_audio_tap_start failed: OSStatus #{status}"
+            raise StartError.new("system_audio_tap_start failed: OSStatus #{status}", status)
           end
           @handle = handle
         end
@@ -168,7 +185,7 @@
           pending_start = LibSystemAudioTap.system_audio_tap_start_async(c_callback, boxed, start_first)
           if pending_start.null?
             release_callback
-            raise "system audio start could not be scheduled"
+            raise StartError.new("system audio start could not be scheduled")
           end
           @pending_start = pending_start
         end
@@ -219,7 +236,7 @@
         result
       end
 
-      def stop
+      def stop : Nil
         @mutex.synchronize do
           finish_start_under_lock if has_pending_start?
           return if @handle.null?

@@ -1,18 +1,3 @@
-module CrystalAudio
-  # Identifies an input device selection failure while configuring an AudioQueue.
-  class InputDeviceSelectionError < Exception
-    # The UID that AudioQueue could not select.
-    getter input_device_uid : String
-
-    # The OSStatus returned while AudioQueue selected the input device.
-    getter status : Int32
-
-    def initialize(@input_device_uid : String, @status : Int32)
-      super("AudioQueueSetProperty(kAudioQueueProperty_CurrentDevice) failed for input device UID '#{@input_device_uid}': OSStatus #{@status}")
-    end
-  end
-end
-
 {% if flag?(:android) %}
   # Android recording: delegate to AndroidRecorder (AAudio-based).
   require "mutex"
@@ -209,7 +194,9 @@ end
       CHANNELS        =        1_u32 # mono for mic; system tap returns stereo
       BITS_PER_SAMPLE =       16_u32
       BUFFER_SIZE     =   0x1000_u32 # 4 KB ≈ 46ms at 44100 mono 16-bit
-      NUM_BUFFERS     =            3 # triple buffering
+      # The smallest `mic_buffer_bytes` a recorder accepts (about 11.6 ms).
+      MIN_MIC_BUFFER_BYTES = 1024_u32
+      NUM_BUFFERS          =        3 # triple buffering
 
       getter source : RecordingSource
       getter output_path : String
@@ -229,6 +216,12 @@ end
         end
       end
 
+      # A thread mutex, not a fiber `Mutex`: AppKit's main thread and other
+      # threads the Crystal scheduler does not own call `start_finished?`,
+      # `wait_until_started` and `stop`, and a fiber `Mutex` cannot be held
+      # safely across threads the scheduler does not run. No critical section
+      # yields to another fiber; the one blocking wait inside it is the native
+      # wait for a pending start, which must block this thread anyway.
       @mutex : Thread::Mutex
       @queue : LibAudioToolbox::AudioQueueRef
       @ext_file : LibAudioToolbox::ExtAudioFileRef
@@ -249,9 +242,9 @@ end
         @input_device_uid : String? = nil,
         @mic_buffer_bytes : UInt32 = BUFFER_SIZE,
       )
-        frame_bytes = CHANNELS * (BITS_PER_SAMPLE // 8)
-        unless 1024_u32 <= @mic_buffer_bytes <= BUFFER_SIZE && @mic_buffer_bytes % frame_bytes == 0
-          raise ArgumentError.new("mic_buffer_bytes must be frame-aligned and between 1024 and #{BUFFER_SIZE} bytes")
+        Recorder.check_mic_buffer_bytes(@mic_buffer_bytes)
+        if device_uid = @input_device_uid
+          Recorder.check_input_device_uid(device_uid)
         end
         @source = source
         @output_path = output_path
@@ -272,13 +265,42 @@ end
       # for example after launch.
       def self.warm_up_input(input_device_uid : String? = nil) : Nil
         if device_uid = input_device_uid
+          check_input_device_uid(device_uid)
           LibAudioQueueStart.ca_audio_input_warm_up_async(device_uid.to_unsafe)
         else
           LibAudioQueueStart.ca_audio_input_warm_up_async(Pointer(UInt8).null)
         end
       end
 
-      def start
+      # :nodoc:
+      # Refuses a microphone buffer size outside MIN_MIC_BUFFER_BYTES through
+      # BUFFER_SIZE, or one that splits a 16-bit mono frame. The message names
+      # the rejected value and the condition it failed.
+      def self.check_mic_buffer_bytes(mic_buffer_bytes : UInt32) : Nil
+        unless MIN_MIC_BUFFER_BYTES <= mic_buffer_bytes <= BUFFER_SIZE
+          raise ArgumentError.new("mic_buffer_bytes must be between #{MIN_MIC_BUFFER_BYTES} and #{BUFFER_SIZE} bytes, got #{mic_buffer_bytes}")
+        end
+
+        frame_bytes = CHANNELS * (BITS_PER_SAMPLE // 8)
+        unless mic_buffer_bytes % frame_bytes == 0
+          raise ArgumentError.new("mic_buffer_bytes must be a multiple of the #{frame_bytes}-byte frame, got #{mic_buffer_bytes}")
+        end
+      end
+
+      # :nodoc:
+      # Refuses a device UID Core Audio cannot name: an empty one, or one
+      # with a NUL byte, which the C side would cut short at the NUL.
+      def self.check_input_device_uid(input_device_uid : String) : Nil
+        raise ArgumentError.new("input_device_uid must not be empty") if input_device_uid.empty?
+        if input_device_uid.includes?('\0')
+          raise ArgumentError.new("input_device_uid must not contain a NUL byte, got #{input_device_uid.inspect}")
+        end
+      end
+
+      # Starts the recording and returns once every device runs. Raises
+      # `StartError` (or `InputDeviceSelectionError`) when a device did not
+      # start, after disposing everything the start opened.
+      def start : Nil
         @mutex.synchronize do
           raise "Already recording" if @recording
 
@@ -339,15 +361,16 @@ end
       # once when no start is pending. When anything did not start, every
       # queue, tap and WAV file of the recording is disposed, `recording?`
       # turns false, and this raises the error `start` raises for the same
-      # failure ("AudioQueueStart failed: …", "system_audio_tap_create
-      # failed: …" or "system_audio_tap_start failed: …").
+      # failure, a `StartError` ("AudioQueueStart failed: …",
+      # "system_audio_tap_create failed: …" or "system_audio_tap_start
+      # failed: …") carrying the OSStatus.
       def wait_until_started : Nil
         @mutex.synchronize do
-          error_message = finish_pending_start
-          return unless error_message
+          start_error = finish_pending_start
+          return unless start_error
 
           @recording = false
-          raise error_message
+          raise start_error
         end
       end
 
@@ -365,11 +388,11 @@ end
             return
           end
 
-          error_message = finish_pending_start
-          return unless error_message
+          start_error = finish_pending_start
+          return unless start_error
 
           @recording = false
-          raise error_message
+          raise start_error
         end
       end
 
@@ -391,16 +414,21 @@ end
         end
       end
 
-      def stop
+      # Stops the recording and closes its WAV files; does nothing when not
+      # recording. When a start begun by `start_without_waiting` is still
+      # pending, this waits for it first, and if that start failed it raises
+      # the same `StartError` `wait_until_started` would, after disposing
+      # everything.
+      def stop : Nil
         @mutex.synchronize do
           return unless @recording
 
-          start_error_message = finish_pending_start
+          start_error = finish_pending_start
           stop_mic_queue
           stop_system_tap
 
           @recording = false
-          raise start_error_message if start_error_message
+          raise start_error if start_error
         end
       end
 
@@ -417,21 +445,21 @@ end
         pending_start = LibAudioQueueStart.ca_audio_queue_start_async(@queue)
         if pending_start.null?
           dispose_unstarted_mic_queue
-          raise "AudioQueue start could not be scheduled"
+          raise StartError.new("AudioQueue start could not be scheduled")
         end
         @pending_mic_start = pending_start
       end
 
       # Waits for whatever `start_without_waiting` left pending and returns
-      # the error message of the first step that failed, in start order
+      # the error of the first step that failed, in start order
       # (microphone, tap creation, tap start), or nil when everything
       # started or nothing was pending. On a failure every queue, tap and
       # WAV file of the recording is already disposed.
-      private def finish_pending_start : String?
+      private def finish_pending_start : StartError?
         mic_status = take_pending_mic_start_status
         unless mic_status == 0
           dispose_unstarted_mic_queue
-          return "AudioQueueStart failed: #{mic_status}"
+          return StartError.new("AudioQueueStart failed: #{mic_status}", mic_status)
         end
 
         tap = @system_tap
@@ -444,11 +472,11 @@ end
         dispose_system_ext_file
         if result.queue_status != 0
           dispose_unstarted_mic_queue
-          return "AudioQueueStart failed: #{result.queue_status}"
+          return StartError.new("AudioQueueStart failed: #{result.queue_status}", result.queue_status)
         end
 
         stop_mic_queue
-        result.error_message
+        result.start_error
       end
 
       # The status of the pending dispatch-queue start, after waiting for
@@ -466,7 +494,7 @@ end
         return if status == 0
 
         dispose_unstarted_mic_queue
-        raise "AudioQueueStart failed: #{status}"
+        raise StartError.new("AudioQueueStart failed: #{status}", status)
       end
 
       # Opens the WAV file and creates the input queue with its buffers
@@ -511,7 +539,7 @@ end
         @queue = aq
         unless status == 0
           dispose_unstarted_mic_queue
-          raise "AudioQueueNewInput failed: #{status}"
+          raise StartError.new("AudioQueueNewInput failed: #{status}", status)
         end
 
         if input_device_uid = @input_device_uid
@@ -533,12 +561,12 @@ end
           status = LibAudioToolbox.AudioQueueAllocateBuffer(@queue, @mic_buffer_bytes, pointerof(buf))
           unless status == 0
             dispose_unstarted_mic_queue
-            raise "AudioQueueAllocateBuffer failed: #{status}"
+            raise StartError.new("AudioQueueAllocateBuffer failed: #{status}", status)
           end
           status = LibAudioToolbox.AudioQueueEnqueueBuffer(@queue, buf, 0_u32, Pointer(LibAudioToolbox::AudioStreamPacketDescription).null)
           unless status == 0
             dispose_unstarted_mic_queue
-            raise "AudioQueueEnqueueBuffer failed: #{status}"
+            raise StartError.new("AudioQueueEnqueueBuffer failed: #{status}", status)
           end
         end
       end
@@ -676,7 +704,7 @@ end
         LibCoreFoundation.CFRelease(url)
         unless status == 0
           LibAudioToolbox.ExtAudioFileDispose(ext_file) unless ext_file.null?
-          raise "ExtAudioFileCreateWithURL failed: #{status}"
+          raise StartError.new("ExtAudioFileCreateWithURL failed: #{status}", status)
         end
 
         # Set client format (what we write) = same as file format
@@ -688,7 +716,7 @@ end
         )
         unless status == 0
           LibAudioToolbox.ExtAudioFileDispose(ext_file)
-          raise "ExtAudioFileSetProperty failed: #{status}"
+          raise StartError.new("ExtAudioFileSetProperty failed: #{status}", status)
         end
 
         ext_file

@@ -122,7 +122,11 @@ recorder.start
 ```
 
 If Core Audio cannot apply the UID, `InputDeviceSelectionError` includes the
-requested UID and the returned OSStatus.
+requested UID and the returned OSStatus. An empty UID, or one containing a NUL
+byte, raises `ArgumentError` when the recorder is created; there is no length
+limit. When a device does not start, `start`, `wait_until_started` and `stop`
+raise `CrystalAudio::StartError`, whose `status` is the failing call's OSStatus.
+Both errors inherit from `CrystalAudio::Error`.
 
 ### Choose microphone buffer size on Darwin
 
@@ -142,8 +146,10 @@ buffers use twelve buffers, and 2560-byte buffers round up to five. At 44.1 kHz
 mono 16-bit, one buffer holds about 11.6 ms or 46.4 ms of audio at 1024 or 4096
 bytes respectively. Smaller buffers increase callback frequency; actual startup
 latency, CPU use, and recording continuity require measurement on the selected
-device. Async start, pause, and final recording drain use their existing paths.
-Android retains its default recorder buffer configuration.
+device. `start_without_waiting` and the final drain in `stop` work the same at
+every size. A size outside 1024 through 4096 bytes, or an odd size, raises
+`ArgumentError` naming the value and the rule it broke. On Android any value
+other than the default 4096 raises `ArgumentError`.
 
 ### Examples
 

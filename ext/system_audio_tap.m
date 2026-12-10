@@ -822,7 +822,8 @@ static void system_audio_tap_start_run(void *argument) {
  * system_audio_tap_create and system_audio_tap_start, all on one
  * user-interactive dispatch job, and returns at once. Returns a pending
  * start for the functions below, or NULL when it could not be allocated
- * (the caller then starts synchronously). Exactly one
+ * (SystemAudioCapture#start_without_waiting then releases its callback and
+ * raises CrystalAudio::StartError). Exactly one
  * system_audio_tap_finish_start call must follow; it frees the pending start.
  */
 void *system_audio_tap_start_async(SystemAudioCallback  callback,

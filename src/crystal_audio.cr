@@ -9,6 +9,7 @@
 #   - Link flags: see Makefile
 
 require "./crystal_audio/platform"
+require "./crystal_audio/error"
 
 # Darwin (macOS/iOS) audio stack
 require "./crystal_audio/foundation/core_foundation"
