@@ -13,9 +13,11 @@ on:
 permissions:
   contents: read
 
+# Only pull requests cancel an older run, so a push to the same branch never
+# cancels a manual release run.
 concurrency:
-  group: specs-${{ github.ref }}
-  cancel-in-progress: true
+  group: specs-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   HOMEBREW_NO_ANALYTICS: "1"
